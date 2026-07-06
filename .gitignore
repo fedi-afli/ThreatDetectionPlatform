@@ -1,0 +1,11 @@
+# Python virtual environment
+py_env/
+venv/
+.venv/
+
+# Event logs / generated data
+events.jsonl
+
+# Python cache
+__pycache__/
+*.pyc

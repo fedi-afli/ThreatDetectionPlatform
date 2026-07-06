@@ -1,0 +1,34 @@
+{
+  "events": [
+    "LOGIN_SUCCESS",
+    "LOGIN_FAILED",
+    "LOGOUT",
+    "PASSWORD_RESET",
+    "API_REQUEST"
+  ],
+  "endpoints": [
+    "/login",
+    "/logout",
+    "/api/users",
+    "/api/bookings",
+    "/api/admin"
+  ],
+  "users": {
+    "count": 100
+  },
+  "ip": {
+    "private_network": "192.168.1.0/24"
+  },
+  "simulation": {
+    "normal_traffic_percentage": 99,
+    "attack_traffic_percentage": 1,
+    "events_per_second": 10
+  },
+  "attacks": {
+    "brute_force": {
+      "enabled": true,
+      "min_attempts": 6,
+      "max_attempts": 20
+    }
+  }
+}
