@@ -17,6 +17,7 @@ import asyncio
 import json
 import logging
 import threading
+import time
 from collections import deque
 from pathlib import Path
 from typing import Optional
@@ -48,25 +49,41 @@ def kafka_consumer_loop():
             consumer = KafkaConsumer(
                 ALERTS_TOPIC,
                 bootstrap_servers=KAFKA_BOOTSTRAP_SERVERS,
-                auto_offset_reset="latest",
-                value_deserializer=lambda v: json.loads(v.decode("utf-8")),
+                auto_offset_reset="earliest",   # see note below
+                enable_auto_commit=False,
                 consumer_timeout_ms=-1,
+                # NOTE: no value_deserializer here — decode manually per
+                # message so one bad record can't kill the whole loop.
             )
             log.info("Connected to Kafka, listening on topic '%s'", ALERTS_TOPIC)
+
             for message in consumer:
-                alert = message.value
+                log.info("Raw message received: partition=%s offset=%s key=%s",
+                          message.partition, message.offset, message.key)
+                try:
+                    alert = json.loads(message.value.decode("utf-8"))
+                except Exception:
+                    log.exception(
+                        "Failed to decode message at offset %s, skipping. Raw bytes: %r",
+                        message.offset, message.value[:200]
+                    )
+                    continue
+
                 history.append(alert)
                 if main_loop is not None:
                     asyncio.run_coroutine_threadsafe(broadcast(alert), main_loop)
+                else:
+                    log.warning("main_loop not set yet, dropping alert")
+
         except NoBrokersAvailable:
             log.warning(
                 "Kafka not reachable at %s, retrying in %ss...",
-                KAFKA_BOOTSTRAP_SERVERS,
-                RECONNECT_DELAY_SECONDS,
+                KAFKA_BOOTSTRAP_SERVERS, RECONNECT_DELAY_SECONDS,
             )
         except Exception:
-            log.exception("Kafka consumer loop crashed, restarting in %ss...", RECONNECT_DELAY_SECONDS)
-        import time
+            log.exception("Kafka consumer loop crashed, restarting in %ss...",
+                           RECONNECT_DELAY_SECONDS)
+
         time.sleep(RECONNECT_DELAY_SECONDS)
 
 
@@ -93,18 +110,17 @@ async def startup():
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
     await websocket.accept()
-    clients.add(websocket)
-    await websocket.send_json({"type": "history", "data": list(history)})
-    try:
-        while True:
-            # We don't expect messages from the client; this just keeps
-            # the connection open and lets us detect disconnects.
-            await websocket.receive_text()
-    except WebSocketDisconnect:
-        pass
-    finally:
-        clients.discard(websocket)
 
+    log.info("WebSocket connected")
+
+    clients.add(websocket)
+
+    log.info("Current websocket clients: %s", len(clients))
+
+    await websocket.send_json({
+        "type": "history",
+        "data": list(history)
+    })
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 app.mount("/", StaticFiles(directory=str(FRONTEND_DIR), html=True), name="frontend")
