@@ -21,13 +21,17 @@ Detects two anomaly patterns in near-real-time:
 
 Both detections are implemented as separate streaming aggregations with
 watermarking (so late/out-of-order events are handled and state gets
-cleaned up), and both write their alerts to the console. Swap the
-"console" sink for Kafka/Delta/JDBC/etc. once you're happy with the logic.
+cleaned up). Each alert stream fans out to TWO sinks:
+  - console (for local debugging)
+  - a "security_alerts" Kafka topic, consumed by the web dashboard
+    (see ../backend/server.py) over a WebSocket for live viewing.
 
-Run with (match the package version to your Spark install):
+Run with (match the package version to your Spark install -- see the
+NoSuchMethodError troubleshooting notes in project chat history if you
+hit a version mismatch):
 
     spark-submit \
-        --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.1 \
+        --packages org.apache.spark:spark-sql-kafka-0-10_2.13:4.1.2 \
         anomaly_detector.py
 """
 
@@ -40,33 +44,21 @@ from pyspark.sql.types import StructType, StructField, StringType
 # --------------------------------------------------------------------------
 KAFKA_BOOTSTRAP_SERVERS = "localhost:9092"
 KAFKA_TOPIC = "Security_logs"
+ALERTS_TOPIC = "security_alerts"          # <-- new: consumed by the web dashboard
+CHECKPOINT_ROOT = "/tmp/spark-checkpoints/anomaly-detector"
 
-# Both injected attacks (brute_force and impossible_travel) exclusively hit
-# the /login endpoint using a foreign (non-home) public IP, so both checks
-# below are scoped to LOGIN_ENDPOINT only. This deliberately EXCLUDES
-# /api/admin traffic, which uses a shared private VPN CIDR chosen at random
-# per-request regardless of user -- including it would falsely look like
-# every admin user is "multi-IP" on every request.
 LOGIN_ENDPOINT = "/login"
 
-# Multi-IP / impossible-travel detection
-# Real users mostly log in from their own 1-2 "home" public IPs; the
-# impossible_travel attack switches to several distinct foreign public IPs
-# in a short burst -- so a real geo-distance/IP-reputation check could be
-# layered on top of this later since these are genuine public IPs.
-IP_WINDOW_DURATION = "2 minutes"      # rolling window size
-IP_WINDOW_SLIDE = "30 seconds"        # how often the window advances
-DISTINCT_IP_THRESHOLD = 2             # alert if >= this many distinct IPs for one user in the window
+IP_WINDOW_DURATION = "2 minutes"
+IP_WINDOW_SLIDE = "30 seconds"
+DISTINCT_IP_THRESHOLD = 2
 
-# Brute-force detection
-# Matches the simulator: a burst of LOGIN_FAILED events against one account
-# from ONE foreign IP. attacks.brute_force.min_attempts = 6 (bursts of 6-20).
 FAILED_LOGIN_STATUSES = ["LOGIN_FAILED"]
-LOGIN_WINDOW_DURATION = "2 minutes"   # short window since attack bursts happen fast at 10 events/sec
+LOGIN_WINDOW_DURATION = "2 minutes"
 LOGIN_WINDOW_SLIDE = "30 seconds"
-FAILED_LOGIN_THRESHOLD = 6            # matches attacks.brute_force.min_attempts
+FAILED_LOGIN_THRESHOLD = 6
 
-WATERMARK_DELAY = "10 minutes"        # how late an event is allowed to arrive
+WATERMARK_DELAY = "10 minutes"
 
 # --------------------------------------------------------------------------
 # Spark session
@@ -91,6 +83,7 @@ raw_df = (
     .option("kafka.bootstrap.servers", KAFKA_BOOTSTRAP_SERVERS)
     .option("subscribe", KAFKA_TOPIC)
     .option("startingOffsets", "latest")
+    .option("failOnDataLoss", "false")
     .load()
 )
 
@@ -107,18 +100,44 @@ parsed_df = (
     .selectExpr("CAST(value AS STRING) AS json_value")
     .select(F.from_json("json_value", log_schema).alias("data"))
     .select("data.*")
-    # ISO-8601 with offset -> proper timestamp type
     .withColumn("event_time", F.to_timestamp("timestamp"))
     .withWatermark("event_time", WATERMARK_DELAY)
 )
 
-# Both detections only care about /login activity (see comment above) --
-# filter once and reuse.
 login_events_df = parsed_df.filter(F.col("endpoint") == LOGIN_ENDPOINT)
+
+
+def to_kafka_alert_stream(df, query_name: str):
+    transformed = (
+        df
+        .withColumn("alert_id", F.sha2(F.concat_ws("|", F.col("alert_type"), F.col("user_id"),
+                     F.col("window_start").cast("string"), F.col("window_end").cast("string")), 256))
+        .withColumn("detected_at", F.current_timestamp())
+        .select(F.col("user_id").alias("key"), F.to_json(F.struct("*")).alias("value"))
+    )
+
+    # TEMP debug sink — remove once confirmed
+    transformed.writeStream.format("console").outputMode("update") \
+        .option("truncate", "false") \
+        .queryName(f"{query_name}_debug_console") \
+        .option("checkpointLocation", f"{CHECKPOINT_ROOT}/{query_name}_debug_console") \
+        .start()
+
+    return (
+        transformed
+        .writeStream
+        .format("kafka")
+        .option("kafka.bootstrap.servers", KAFKA_BOOTSTRAP_SERVERS)
+        .option("topic", ALERTS_TOPIC)
+        .option("checkpointLocation", f"{CHECKPOINT_ROOT}/{query_name}_kafka_sink")
+        .outputMode("update")
+        .queryName(f"{query_name}_to_kafka")
+        .start()
+    )
+
 
 # --------------------------------------------------------------------------
 # 2. Impossible-travel / multi-IP detection
-#    Same user_id, multiple distinct IPs inside a rolling window
 # --------------------------------------------------------------------------
 multi_ip_df = (
     login_events_df
@@ -143,18 +162,20 @@ multi_ip_df = (
     )
 )
 
-multi_ip_query = (
+multi_ip_console_query = (
     multi_ip_df.writeStream
     .format("console")
     .outputMode("update")
     .option("truncate", "false")
-    .queryName("multi_ip_alerts")
+    .queryName("multi_ip_alerts_console")
+    .option("checkpointLocation", f"{CHECKPOINT_ROOT}/multi_ip_console")
     .start()
 )
 
+multi_ip_kafka_query = to_kafka_alert_stream(multi_ip_df, "multi_ip")
+
 # --------------------------------------------------------------------------
 # 3. Brute-force login detection
-#    Same user_id, many failed logins inside a rolling window
 # --------------------------------------------------------------------------
 failed_logins_df = login_events_df.filter(
     F.col("status").isin(FAILED_LOGIN_STATUSES)
@@ -181,16 +202,19 @@ brute_force_df = (
     )
 )
 
-brute_force_query = (
+brute_force_console_query = (
     brute_force_df.writeStream
     .format("console")
     .outputMode("update")
     .option("truncate", "false")
-    .queryName("brute_force_alerts")
+    .queryName("brute_force_alerts_console")
+    .option("checkpointLocation", f"{CHECKPOINT_ROOT}/brute_force_console")
     .start()
 )
 
+brute_force_kafka_query = to_kafka_alert_stream(brute_force_df, "brute_force")
+
 # --------------------------------------------------------------------------
-# Keep both streaming queries alive
+# Keep all streaming queries alive
 # --------------------------------------------------------------------------
 spark.streams.awaitAnyTermination()

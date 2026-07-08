@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Security Anomaly Console</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.4/chart.umd.min.js"></script>
+<style>
+  :root {
+    --bg: #0B0E14;
+    --panel: #12161F;
+    --panel-2: #161B26;
+    --border: #232838;
+    --text: #E4E7EF;
+    --muted: #7C8496;
+    --dim: #4C5262;
+    --critical: #FF5C5C;
+    --critical-dim: #4A2226;
+    --warn: #FFB020;
+    --warn-dim: #45340F;
+    --live: #34D399;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Inter', sans-serif;
+    height: 100%;
+  }
+
+  .mono { font-family: 'IBM Plex Mono', monospace; }
+
+  ::selection { background: var(--warn-dim); color: var(--text); }
+
+  /* ---------- layout shell ---------- */
+  .shell {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  header {
+    border-bottom: 1px solid var(--border);
+    background: linear-gradient(180deg, var(--panel) 0%, var(--bg) 100%);
+    padding: 20px 28px 0 28px;
+  }
+
+  .header-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 16px;
+    margin-bottom: 18px;
+  }
+
+  .title-block { display: flex; align-items: baseline; gap: 12px; }
+
+  .title-block h1 {
+    font-family: 'IBM Plex Mono', monospace;
+    font-weight: 700;
+    font-size: 20px;
+    letter-spacing: 0.02em;
+    margin: 0;
+  }
+
+  .title-block .sub {
+    color: var(--muted);
+    font-size: 12.5px;
+    letter-spacing: 0.03em;
+  }
+
+  .status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 12px;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--dim);
+    flex-shrink: 0;
+  }
+  .dot.live {
+    background: var(--live);
+    box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.6);
+    animation: pulse-dot 1.8s infinite;
+  }
+  @keyframes pulse-dot {
+    0%   { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.55); }
+    70%  { box-shadow: 0 0 0 7px rgba(52, 211, 153, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); }
+  }
+
+  .stats {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .chip {
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    border-radius: 6px;
+    padding: 8px 14px;
+    min-width: 92px;
+  }
+  .chip .n {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 19px;
+    font-weight: 600;
+    line-height: 1.1;
+  }
+  .chip .l {
+    font-size: 10.5px;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    margin-top: 2px;
+  }
+  .chip.critical .n { color: var(--critical); }
+  .chip.warn .n { color: var(--warn); }
+
+  /* ---------- pulse strip (signature element) ---------- */
+  .pulse-strip {
+    height: 46px;
+    border-top: 1px solid var(--border);
+    position: relative;
+    overflow: hidden;
+    background:
+      repeating-linear-gradient(90deg, rgba(255,255,255,0.02) 0, rgba(255,255,255,0.02) 1px, transparent 1px, transparent 48px);
+  }
+  .pulse-strip .baseline {
+    position: absolute;
+    left: 0; right: 0; top: 50%;
+    height: 1px;
+    background: var(--border);
+  }
+  .pulse-mark {
+    position: absolute;
+    bottom: 0;
+    width: 3px;
+    border-radius: 2px 2px 0 0;
+    opacity: 0;
+    transform: translateY(4px);
+    animation: rise 4.5s ease-out forwards;
+  }
+  .pulse-mark.critical { background: var(--critical); box-shadow: 0 0 8px rgba(255,92,92,0.7); }
+  .pulse-mark.warn { background: var(--warn); box-shadow: 0 0 8px rgba(255,176,32,0.6); }
+  @keyframes rise {
+    0%   { opacity: 0; transform: translateY(4px) scaleY(0.3); }
+    8%   { opacity: 1; transform: translateY(0) scaleY(1); }
+    75%  { opacity: 0.85; }
+    100% { opacity: 0; }
+  }
+
+  /* ---------- main grid ---------- */
+  main {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 1.5fr 1fr;
+    gap: 1px;
+    background: var(--border);
+  }
+  @media (max-width: 920px) {
+    main { grid-template-columns: 1fr; }
+  }
+
+  .panel {
+    background: var(--bg);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .panel-head {
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .panel-head h2 {
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+    margin: 0;
+    font-weight: 600;
+  }
+  .panel-head .count {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 11px;
+    color: var(--dim);
+  }
+
+  /* ---------- alert table ---------- */
+  .table-wrap {
+    overflow-y: auto;
+    max-height: calc(100vh - 190px);
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  thead th {
+    position: sticky;
+    top: 0;
+    background: var(--panel);
+    text-align: left;
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    padding: 9px 14px;
+    border-bottom: 1px solid var(--border);
+    font-weight: 600;
+  }
+  tbody td {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  tbody tr { transition: background 0.6s ease; }
+  tbody tr.fresh { background: rgba(255,255,255,0.035); }
+
+  .sev-cell { border-left: 3px solid transparent; }
+  tr.critical .sev-cell { border-left-color: var(--critical); }
+  tr.warn .sev-cell { border-left-color: var(--warn); }
+
+  .badge {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    padding: 3px 7px;
+    border-radius: 4px;
+    white-space: nowrap;
+    display: inline-block;
+  }
+  tr.critical .badge { color: var(--critical); background: var(--critical-dim); }
+  tr.warn .badge { color: var(--warn); background: var(--warn-dim); }
+
+  .uid { font-family: 'IBM Plex Mono', monospace; font-size: 13px; }
+  .detail { color: var(--muted); font-size: 12px; line-height: 1.5; }
+  .ips { font-family: 'IBM Plex Mono', monospace; font-size: 11.5px; color: var(--muted); }
+  .ts { font-family: 'IBM Plex Mono', monospace; font-size: 11.5px; color: var(--dim); white-space: nowrap; }
+
+  .empty-state {
+    padding: 60px 24px;
+    text-align: center;
+    color: var(--muted);
+  }
+  .empty-state .glyph {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 28px;
+    color: var(--dim);
+    margin-bottom: 10px;
+  }
+  .empty-state p { font-size: 13px; margin: 4px 0 0 0; }
+
+  /* ---------- side column ---------- */
+  .side { display: flex; flex-direction: column; }
+  .side .panel { flex: 1; }
+  .chart-box { padding: 16px 20px 20px 20px; height: 210px; }
+
+  .legend {
+    display: flex;
+    gap: 16px;
+    padding: 0 20px 14px 20px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend i { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+  .legend .c1 { background: var(--critical); }
+  .legend .c2 { background: var(--warn); }
+
+  footer {
+    border-top: 1px solid var(--border);
+    padding: 10px 20px;
+    font-size: 11px;
+    color: var(--dim);
+    font-family: 'IBM Plex Mono', monospace;
+    display: flex;
+    justify-content: space-between;
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+
+  <header>
+    <div class="header-row">
+      <div class="title-block">
+        <h1>SECURITY ANOMALY CONSOLE</h1>
+        <span class="sub">Security_logs &rarr; anomaly_detector.py &rarr; security_alerts</span>
+      </div>
+      <div class="status">
+        <span class="dot" id="statusDot"></span>
+        <span id="statusText">connecting&hellip;</span>
+      </div>
+    </div>
+    <div class="header-row" style="margin-bottom:0;">
+      <div class="stats">
+        <div class="chip">
+          <div class="n" id="statTotal">0</div>
+          <div class="l">Total alerts</div>
+        </div>
+        <div class="chip critical">
+          <div class="n" id="statBrute">0</div>
+          <div class="l">Brute force</div>
+        </div>
+        <div class="chip warn">
+          <div class="n" id="statMultiIp">0</div>
+          <div class="l">Multi-IP</div>
+        </div>
+        <div class="chip">
+          <div class="n" id="statUsers">0</div>
+          <div class="l">Users affected</div>
+        </div>
+      </div>
+    </div>
+    <div class="pulse-strip" id="pulseStrip">
+      <div class="baseline"></div>
+    </div>
+  </header>
+
+  <main>
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Live alert feed</h2>
+        <span class="count"><span id="feedCount">0</span> shown</span>
+      </div>
+      <div class="table-wrap" id="tableWrap">
+        <div class="empty-state" id="emptyState">
+          <div class="glyph">&#8942;&#8942;&#8942;</div>
+          <p>Waiting for anomalies&hellip;</p>
+          <p style="color:var(--dim); font-size:11.5px;">Alerts appear here the moment Spark detects them.</p>
+        </div>
+        <table id="alertTable" style="display:none;">
+          <thead>
+            <tr>
+              <th></th>
+              <th>Type</th>
+              <th>User</th>
+              <th>Detail</th>
+              <th>Detected</th>
+            </tr>
+          </thead>
+          <tbody id="alertBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="side">
+      <div class="panel">
+        <div class="panel-head"><h2>Alert volume (last 20 min)</h2></div>
+        <div class="legend">
+          <span><i class="c1"></i>Brute force</span>
+          <span><i class="c2"></i>Multi-IP</span>
+        </div>
+        <div class="chart-box"><canvas id="volumeChart"></canvas></div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h2>Top affected users</h2></div>
+        <div class="chart-box"><canvas id="usersChart"></canvas></div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <span>ws: /ws</span>
+    <span id="clock"></span>
+  </footer>
+
+</div>
+
+<script>
+Chart.defaults.font.family = "'IBM Plex Mono', monospace";
+Chart.defaults.font.size = 10.5;
+Chart.defaults.color = '#7C8496';
+
+const state = {
+  total: 0,
+  brute: 0,
+  multiIp: 0,
+  users: new Set(),
+  volumeBuckets: new Map(),   // minute-key -> {critical, warn}
+  userCounts: new Map(),
+};
+
+const ALERT_TYPE_META = {
+  BRUTE_FORCE_ANOMALY: { cls: 'critical', label: 'BRUTE FORCE' },
+  MULTI_IP_ANOMALY:    { cls: 'warn',     label: 'MULTI-IP' },
+};
+
+// ---------- WebSocket ----------
+function connect() {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  const ws = new WebSocket(`${proto}://${location.host}/ws`);
+
+  ws.onopen = () => setStatus(true);
+  ws.onclose = () => { setStatus(false); setTimeout(connect, 2000); };
+  ws.onerror = () => ws.close();
+
+  ws.onmessage = (evt) => {
+    const msg = JSON.parse(evt.data);
+    if (msg.type === 'history') {
+      msg.data.forEach(a => ingest(a, false));
+      renderCharts();
+    } else if (msg.type === 'alert') {
+      ingest(msg.data, true);
+      pulse(msg.data);
+      renderCharts();
+    }
+  };
+}
+
+function setStatus(live) {
+  const dot = document.getElementById('statusDot');
+  const text = document.getElementById('statusText');
+  dot.classList.toggle('live', live);
+  text.textContent = live ? 'live' : 'reconnecting…';
+}
+
+// ---------- ingest + table ----------
+function ingest(alert, prepend) {
+  state.total++;
+  const meta = ALERT_TYPE_META[alert.alert_type] || { cls: 'warn', label: alert.alert_type };
+  if (alert.alert_type === 'BRUTE_FORCE_ANOMALY') state.brute++;
+  if (alert.alert_type === 'MULTI_IP_ANOMALY') state.multiIp++;
+  state.users.add(alert.user_id);
+
+  state.userCounts.set(alert.user_id, (state.userCounts.get(alert.user_id) || 0) + 1);
+
+  const bucketKey = minuteBucket(alert.detected_at || alert.window_end || new Date().toISOString());
+  const bucket = state.volumeBuckets.get(bucketKey) || { critical: 0, warn: 0 };
+  bucket[meta.cls === 'critical' ? 'critical' : 'warn']++;
+  state.volumeBuckets.set(bucketKey, bucket);
+
+  addRow(alert, meta, prepend);
+  updateStatChips();
+}
+
+function minuteBucket(isoString) {
+  const d = new Date(isoString);
+  d.setSeconds(0, 0);
+  return d.toISOString();
+}
+
+function addRow(alert, meta, prepend) {
+  document.getElementById('emptyState').style.display = 'none';
+  document.getElementById('alertTable').style.display = 'table';
+
+  const tbody = document.getElementById('alertBody');
+  const tr = document.createElement('tr');
+  tr.className = meta.cls + (prepend ? ' fresh' : '');
+
+  const detail = alert.alert_type === 'BRUTE_FORCE_ANOMALY'
+    ? `${alert.failed_attempts} failed logins from ${(alert.source_ips || []).length} IP(s)`
+    : `${alert.distinct_ip_count} distinct IPs, ${alert.request_count} requests`;
+
+  const ipsList = (alert.source_ips || alert.distinct_ips || []).join(', ');
+
+  tr.innerHTML = `
+    <td class="sev-cell"></td>
+    <td><span class="badge">${meta.label}</span></td>
+    <td class="uid">${escapeHtml(alert.user_id ?? '—')}</td>
+    <td class="detail">${detail}${ipsList ? `<br><span class="ips">${escapeHtml(ipsList)}</span>` : ''}</td>
+    <td class="ts">${formatTime(alert.detected_at || alert.window_end)}</td>
+  `;
+
+  if (prepend && tbody.firstChild) {
+    tbody.insertBefore(tr, tbody.firstChild);
+    setTimeout(() => tr.classList.remove('fresh'), 1200);
+  } else {
+    tbody.appendChild(tr);
+  }
+
+  // cap DOM rows for perf
+  while (tbody.children.length > 300) tbody.removeChild(tbody.lastChild);
+
+  document.getElementById('feedCount').textContent = tbody.children.length;
+}
+
+function formatTime(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (isNaN(d)) return '—';
+  return d.toLocaleTimeString([], { hour12: false });
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function updateStatChips() {
+  document.getElementById('statTotal').textContent = state.total;
+  document.getElementById('statBrute').textContent = state.brute;
+  document.getElementById('statMultiIp').textContent = state.multiIp;
+  document.getElementById('statUsers').textContent = state.users.size;
+}
+
+// ---------- pulse strip ----------
+function pulse(alert) {
+  const strip = document.getElementById('pulseStrip');
+  const mark = document.createElement('div');
+  const cls = alert.alert_type === 'BRUTE_FORCE_ANOMALY' ? 'critical' : 'warn';
+  mark.className = 'pulse-mark ' + cls;
+  const height = 10 + Math.random() * 26;
+  mark.style.height = height + 'px';
+  mark.style.left = (2 + Math.random() * 94) + '%';
+  strip.appendChild(mark);
+  setTimeout(() => mark.remove(), 4700);
+}
+
+// ---------- charts ----------
+let volumeChart, usersChart;
+
+function initCharts() {
+  const volCtx = document.getElementById('volumeChart');
+  volumeChart = new Chart(volCtx, {
+    type: 'line',
+    data: {
+      labels: [],
+      datasets: [
+        {
+          label: 'Brute force',
+          data: [],
+          borderColor: '#FF5C5C',
+          backgroundColor: 'rgba(255,92,92,0.12)',
+          tension: 0.35,
+          fill: true,
+          pointRadius: 0,
+          borderWidth: 2,
+        },
+        {
+          label: 'Multi-IP',
+          data: [],
+          borderColor: '#FFB020',
+          backgroundColor: 'rgba(255,176,32,0.10)',
+          tension: 0.35,
+          fill: true,
+          pointRadius: 0,
+          borderWidth: 2,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { grid: { color: '#232838' }, ticks: { maxTicksLimit: 6 } },
+        y: { beginAtZero: true, grid: { color: '#232838' }, ticks: { precision: 0 } },
+      },
+    },
+  });
+
+  const usersCtx = document.getElementById('usersChart');
+  usersChart = new Chart(usersCtx, {
+    type: 'bar',
+    data: {
+      labels: [],
+      datasets: [{
+        data: [],
+        backgroundColor: '#FFB020',
+        borderRadius: 3,
+        maxBarThickness: 18,
+      }],
+    },
+    options: {
+      indexAxis: 'y',
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { beginAtZero: true, grid: { color: '#232838' }, ticks: { precision: 0 } },
+        y: { grid: { display: false } },
+      },
+    },
+  });
+}
+
+function renderCharts() {
+  // volume over last 20 one-minute buckets
+  const now = new Date();
+  now.setSeconds(0, 0);
+  const labels = [];
+  const critData = [];
+  const warnData = [];
+  for (let i = 19; i >= 0; i--) {
+    const t = new Date(now.getTime() - i * 60000);
+    const key = t.toISOString();
+    const bucket = state.volumeBuckets.get(key) || { critical: 0, warn: 0 };
+    labels.push(t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }));
+    critData.push(bucket.critical);
+    warnData.push(bucket.warn);
+  }
+  volumeChart.data.labels = labels;
+  volumeChart.data.datasets[0].data = critData;
+  volumeChart.data.datasets[1].data = warnData;
+  volumeChart.update('none');
+
+  // top 8 users
+  const top = [...state.userCounts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8);
+  usersChart.data.labels = top.map(([u]) => u);
+  usersChart.data.datasets[0].data = top.map(([, c]) => c);
+  usersChart.update('none');
+}
+
+// ---------- clock ----------
+function tickClock() {
+  document.getElementById('clock').textContent = new Date().toLocaleTimeString([], { hour12: false });
+}
+setInterval(tickClock, 1000);
+tickClock();
+
+try {
+  initCharts();
+} catch (e) {
+  console.error('Chart init failed, continuing without charts:', e);
+}
+connect();
+</script>
+</body>
+</html>
