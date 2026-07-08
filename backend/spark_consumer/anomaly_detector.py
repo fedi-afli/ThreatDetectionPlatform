@@ -49,16 +49,17 @@ CHECKPOINT_ROOT = "/tmp/spark-checkpoints/anomaly-detector"
 
 LOGIN_ENDPOINT = "/login"
 
-IP_WINDOW_DURATION = "2 minutes"
-IP_WINDOW_SLIDE = "30 seconds"
+# Short windows for faster detection during testing
+IP_WINDOW_DURATION = "30 seconds"
+IP_WINDOW_SLIDE = "10 seconds"
 DISTINCT_IP_THRESHOLD = 2
 
 FAILED_LOGIN_STATUSES = ["LOGIN_FAILED"]
-LOGIN_WINDOW_DURATION = "2 minutes"
-LOGIN_WINDOW_SLIDE = "30 seconds"
-FAILED_LOGIN_THRESHOLD = 6
+LOGIN_WINDOW_DURATION = "30 seconds"
+LOGIN_WINDOW_SLIDE = "10 seconds"
+FAILED_LOGIN_THRESHOLD = 5
 
-WATERMARK_DELAY = "2 minutes"
+WATERMARK_DELAY = "30 seconds"
 
 # --------------------------------------------------------------------------
 # Spark session
