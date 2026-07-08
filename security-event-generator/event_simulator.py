@@ -256,12 +256,12 @@ def run_simulation(cfg, duration_seconds, out_path=None, producer=None, topic=No
 def main():
     parser = argparse.ArgumentParser(description="Stream simulated auth/API log events.")
     parser.add_argument("--config", default="config.json", help="Path to config.json")
-    parser.add_argument("--duration", type=int, default=30, help="Duration in seconds")
+    parser.add_argument("--duration", type=int, default=300, help="Duration in seconds")
     parser.add_argument("--out", default=None, help="Optional: also write events to this JSONL file")
-    parser.add_argument("--kafka-servers", default=None,
+    parser.add_argument("--kafka-servers", default="localhost:9092  ",
                          help="Kafka bootstrap servers, e.g. localhost:9092. "
                               "If omitted, events are not sent to Kafka.")
-    parser.add_argument("--topic", default="security-events", help="Kafka topic to publish to")
+    parser.add_argument("--topic", default="Security_logs", help="Kafka topic to publish to")
     args = parser.parse_args()
 
     cfg = load_config(args.config)
