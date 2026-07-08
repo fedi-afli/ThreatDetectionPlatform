@@ -9,3 +9,4 @@ events.jsonl
 # Python cache
 __pycache__/
 *.pyc
+.env
