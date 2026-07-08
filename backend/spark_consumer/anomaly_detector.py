@@ -58,7 +58,7 @@ LOGIN_WINDOW_DURATION = "2 minutes"
 LOGIN_WINDOW_SLIDE = "30 seconds"
 FAILED_LOGIN_THRESHOLD = 6
 
-WATERMARK_DELAY = "10 minutes"
+WATERMARK_DELAY = "2 minutes"
 
 # --------------------------------------------------------------------------
 # Spark session
@@ -117,7 +117,7 @@ def to_kafka_alert_stream(df, query_name: str):
     )
 
     # TEMP debug sink — remove once confirmed
-    transformed.writeStream.format("console").outputMode("update") \
+    transformed.writeStream.format("console").outputMode("append") \
         .option("truncate", "false") \
         .queryName(f"{query_name}_debug_console") \
         .option("checkpointLocation", f"{CHECKPOINT_ROOT}/{query_name}_debug_console") \
@@ -130,7 +130,7 @@ def to_kafka_alert_stream(df, query_name: str):
         .option("kafka.bootstrap.servers", KAFKA_BOOTSTRAP_SERVERS)
         .option("topic", ALERTS_TOPIC)
         .option("checkpointLocation", f"{CHECKPOINT_ROOT}/{query_name}_kafka_sink")
-        .outputMode("update")
+        .outputMode("append")
         .queryName(f"{query_name}_to_kafka")
         .start()
     )
@@ -162,16 +162,6 @@ multi_ip_df = (
     )
 )
 
-multi_ip_console_query = (
-    multi_ip_df.writeStream
-    .format("console")
-    .outputMode("update")
-    .option("truncate", "false")
-    .queryName("multi_ip_alerts_console")
-    .option("checkpointLocation", f"{CHECKPOINT_ROOT}/multi_ip_console")
-    .start()
-)
-
 multi_ip_kafka_query = to_kafka_alert_stream(multi_ip_df, "multi_ip")
 
 # --------------------------------------------------------------------------
@@ -200,16 +190,6 @@ brute_force_df = (
         "source_ips",
         F.lit("BRUTE_FORCE_ANOMALY").alias("alert_type"),
     )
-)
-
-brute_force_console_query = (
-    brute_force_df.writeStream
-    .format("console")
-    .outputMode("update")
-    .option("truncate", "false")
-    .queryName("brute_force_alerts_console")
-    .option("checkpointLocation", f"{CHECKPOINT_ROOT}/brute_force_console")
-    .start()
 )
 
 brute_force_kafka_query = to_kafka_alert_stream(brute_force_df, "brute_force")
